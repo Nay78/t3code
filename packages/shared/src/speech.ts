@@ -223,3 +223,178 @@ export function decodeSpeechPcmRequest(body: Uint8Array) {
   );
   return { pcm: body.subarray(4 + length), options };
 }
+
+/** Encodes 16 kHz mono PCM samples as a 16-bit WAV file, clamping samples outside [-1, 1]. */
+export function encodeSpeechWav(samples: Float32Array): ArrayBuffer {
+  const buffer = new ArrayBuffer(44 + samples.length * 2);
+  const view = new DataView(buffer);
+  const tag = (at: number, value: string) =>
+    new Uint8Array(buffer, at, 4).set(new TextEncoder().encode(value));
+  tag(0, "RIFF");
+  view.setUint32(4, buffer.byteLength - 8, true);
+  tag(8, "WAVE");
+  tag(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, 16_000, true);
+  view.setUint32(28, 32_000, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  tag(36, "data");
+  view.setUint32(40, buffer.byteLength - 44, true);
+  for (let index = 0; index < samples.length; index++) {
+    const sample = Math.max(-1, Math.min(1, samples[index]!));
+    view.setInt16(44 + index * 2, Math.round(sample * (sample < 0 ? 32768 : 32767)), true);
+  }
+  return buffer;
+}
+
+const PAUSE_WINDOW_SAMPLES = 1_600;
+const LONG_PAUSE_SAMPLES = 8 * PAUSE_WINDOW_SAMPLES;
+const PAUSE_PAD_SAMPLES = 2 * PAUSE_WINDOW_SAMPLES;
+const EDGE_PAD_SAMPLES = 3 * PAUSE_WINDOW_SAMPLES;
+const SOUND_RMS_SQUARED = (150 / 32_768) ** 2;
+
+const WSOLA_WINDOW = 640;
+const WSOLA_HOP = WSOLA_WINDOW / 2;
+const WSOLA_TOLERANCE = 80;
+const WSOLA_HANN = Float32Array.from(
+  { length: WSOLA_WINDOW },
+  (_, index) => 0.5 * (1 - Math.cos((2 * Math.PI * index) / WSOLA_WINDOW)),
+);
+
+/** Shorten long silences in 16 kHz mono PCM while keeping margins around speech. */
+export function shortenSpeechPauses(samples: Float32Array): Float32Array {
+  let keptFrom = 0;
+  let lastSoundEnd = 0;
+  const kept: Array<readonly [number, number]> = [];
+  let keptLength = 0;
+
+  for (let offset = 0; offset < samples.length; offset += PAUSE_WINDOW_SAMPLES) {
+    const end = Math.min(offset + PAUSE_WINDOW_SAMPLES, samples.length);
+    let energy = 0;
+    for (let index = offset; index < end; index++) {
+      const value = samples[index]!;
+      energy += value * value;
+    }
+    if (energy < (end - offset) * SOUND_RMS_SQUARED) continue;
+
+    if (lastSoundEnd === 0) {
+      keptFrom = Math.max(0, offset - EDGE_PAD_SAMPLES);
+    } else if (offset - lastSoundEnd >= LONG_PAUSE_SAMPLES) {
+      const keptUntil = lastSoundEnd + PAUSE_PAD_SAMPLES;
+      kept.push([keptFrom, keptUntil]);
+      keptLength += keptUntil - keptFrom;
+      keptFrom = offset - PAUSE_PAD_SAMPLES;
+    }
+    lastSoundEnd = end;
+  }
+
+  if (lastSoundEnd === 0) return samples;
+  const keptUntil = Math.min(samples.length, lastSoundEnd + EDGE_PAD_SAMPLES);
+  if (kept.length === 0) {
+    return keptFrom === 0 && keptUntil === samples.length
+      ? samples
+      : samples.slice(keptFrom, keptUntil);
+  }
+  kept.push([keptFrom, keptUntil]);
+  keptLength += keptUntil - keptFrom;
+
+  const output = new Float32Array(keptLength);
+  let writeAt = 0;
+  for (const [start, end] of kept) {
+    output.set(samples.subarray(start, end), writeAt);
+    writeAt += end - start;
+  }
+  return output;
+}
+
+/** Speed up 16 kHz mono PCM via 50%-overlap WSOLA so voice pitch stays unchanged. */
+export function accelerateSpeech(samples: Float32Array, speed: number): Float32Array {
+  if (!Number.isFinite(speed) || speed <= 1 || samples.length < WSOLA_WINDOW) return samples;
+
+  const maxOutput = Math.ceil(samples.length / speed) + WSOLA_WINDOW * 2;
+  const output = new Float32Array(maxOutput);
+
+  for (let i = 0; i < WSOLA_HOP; i++) output[i] = samples[i]!;
+  for (let i = WSOLA_HOP; i < WSOLA_WINDOW; i++) output[i] = samples[i]! * WSOLA_HANN[i]!;
+
+  let prevRead = 0;
+  let frame = 1;
+  for (;;) {
+    const targetRead = Math.round(frame * WSOLA_HOP * speed);
+    if (targetRead + WSOLA_WINDOW > samples.length) break;
+
+    const refStart = prevRead + WSOLA_HOP;
+    const minCand = Math.max(0, targetRead - WSOLA_TOLERANCE);
+    const maxCand = Math.min(samples.length - WSOLA_WINDOW, targetRead + WSOLA_TOLERANCE);
+    let bestCand = targetRead;
+    let bestScore = Number.NEGATIVE_INFINITY;
+
+    if (refStart + WSOLA_HOP <= samples.length) {
+      for (let cand = minCand; cand <= maxCand; cand++) {
+        let dot = 0;
+        let energy = 0;
+        for (let i = 0; i < WSOLA_HOP; i += 2) {
+          const sample = samples[cand + i]!;
+          dot += sample * samples[refStart + i]!;
+          energy += sample * sample;
+        }
+        const score = dot / (Math.sqrt(energy) + 1e-9);
+        if (score > bestScore) {
+          bestScore = score;
+          bestCand = cand;
+        }
+      }
+    }
+
+    const outStart = frame * WSOLA_HOP;
+    for (let i = 0; i < WSOLA_WINDOW; i++) {
+      output[outStart + i] = output[outStart + i]! + samples[bestCand + i]! * WSOLA_HANN[i]!;
+    }
+    prevRead = bestCand;
+    frame += 1;
+  }
+
+  const tailRead = prevRead + WSOLA_HOP;
+  const tailOut = frame * WSOLA_HOP;
+  const tailLength = Math.max(0, samples.length - tailRead);
+  const fadeIn = Math.min(WSOLA_HOP, tailLength);
+  for (let i = 0; i < fadeIn; i++) {
+    output[tailOut + i] = output[tailOut + i]! + samples[tailRead + i]! * WSOLA_HANN[i]!;
+  }
+  for (let i = fadeIn; i < tailLength; i++) {
+    output[tailOut + i] = samples[tailRead + i]!;
+  }
+  return output.subarray(0, Math.max(tailOut + tailLength, frame * WSOLA_HOP));
+}
+
+export function processVoiceNotePcm(
+  samples: Float32Array,
+  options?: { readonly trimPauses?: boolean; readonly speed?: number },
+): Float32Array {
+  const trimPauses = options?.trimPauses ?? true;
+  const speed = options?.speed ?? 1.25;
+  let processed = trimPauses ? shortenSpeechPauses(samples) : samples;
+  if (speed > 1) processed = accelerateSpeech(processed, speed);
+  return processed.length > 0 ? processed : samples;
+}
+
+export function pcmInt16BytesToFloat32(bytes: Uint8Array): Float32Array {
+  const int16 =
+    bytes.byteOffset % 2 === 0
+      ? new Int16Array(bytes.buffer, bytes.byteOffset, Math.floor(bytes.byteLength / 2))
+      : new Int16Array(Uint8Array.from(bytes).buffer, 0, Math.floor(bytes.byteLength / 2));
+  const pcm = new Float32Array(int16.length);
+  for (let i = 0; i < int16.length; i++) pcm[i] = int16[i]! / 32_768;
+  return pcm;
+}
+
+export function voiceNoteFileName(
+  now: { readonly toISOString: () => string },
+  extension = "wav",
+): string {
+  const stamp = now.toISOString().slice(0, 19).replaceAll(":", "-");
+  return `voice-note-${stamp}.${extension}`;
+}

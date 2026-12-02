@@ -161,6 +161,8 @@ import { attachmentUploadBlockReason } from "../../lib/attachmentUploadState";
 import { useDictationShortcut } from "../../speech/useDictationShortcut";
 import { useDictationSubmissionShortcut } from "../../speech/useDictationSubmissionShortcut";
 import { useEnvironmentSpeechInput } from "../../speech/useEnvironmentSpeechInput";
+import { useVoiceNoteInput } from "../../speech/useVoiceNoteInput";
+import { useClientSettings } from "../../hooks/useSettings";
 import { ComposerSpeechButton, ComposerSpeechRecordingPill } from "./ComposerSpeechButton";
 import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
 import { shortcutLabelForCommand, type ShortcutMatchContext } from "../../keybindings";
@@ -2048,12 +2050,27 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     isComposerApprovalState ||
     activePendingIsResponding ||
     activePendingProgress?.activeQuestion?.allowCustomAnswer === false;
+  const voiceNoteMode = useClientSettings((settings) => settings.voiceInputMode) === "audio";
+  const voiceNoteTrimPauses = useClientSettings((settings) => settings.voiceNoteTrimPauses);
+  const voiceNoteSpeed = Number(useClientSettings((settings) => settings.voiceNoteSpeed));
+  // Attachment intake is created further down; the recording finishes long after both exist.
+  const attachVoiceNoteRef = useRef<(file: File) => Promise<boolean>>(async () => false);
+  const attachVoiceNote = useStableCallback((file: File) => attachVoiceNoteRef.current(file));
+  const voiceNote = useVoiceNoteInput({
+    ownerKey: questionAttachmentTarget ?? composerDraftTargetKey,
+    disabled: dictationDisabled || !voiceNoteMode,
+    fileStagingLimit,
+    trimPauses: voiceNoteTrimPauses,
+    speed: voiceNoteSpeed,
+    attach: attachVoiceNote,
+    readDraftText: () => readComposerSnapshot().value,
+  });
   const speechInput = useEnvironmentSpeechInput({
     environmentId,
     projectId: activeProjectId,
     projectName,
     ownerKey: questionAttachmentTarget ?? composerDraftTargetKey,
-    disabled: dictationDisabled,
+    disabled: dictationDisabled || voiceNoteMode,
     label: activeThread?.title ?? null,
     presented: !hiddenThread,
     // A question's answer lives only in this composer, so only the thread draft outlives it.
@@ -2099,9 +2116,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       window.requestAnimationFrame(() => composerEditorRef.current?.focusAt(cursor));
     },
   });
-  const { blocksSubmission: voiceInputActive, submitAfterDictation } = speechInput;
+  // The microphone either transcribes into the draft or attaches the recording as audio.
+  const microphone = voiceNoteMode ? voiceNote : speechInput;
+  const { blocksSubmission: voiceInputActive, submitAfterDictation } = microphone;
   // A compact footer gives the dictation capsule the whole row beside the send button.
-  const dictationTakesFooter = isComposerFooterCompact && speechInput.state.phase !== "idle";
+  const dictationTakesFooter = isComposerFooterCompact && microphone.state.phase !== "idle";
   const submissionTarget = activePendingProgress ? "pending-user-input" : "provider-turn";
   const submissionBlocked = isComposerSubmissionBlocked({
     submissionTarget,
@@ -2122,13 +2141,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   // The pending Submit button follows the answer's own blockers, matching submitComposer.
   const primaryActionSendDisabledReason =
     (activePendingProgress ? attachmentBlockReason : sendDisabledReason) ??
-    (speechInput.preparing ? gt`Preparing voice input` : null);
+    (microphone.preparing ? gt`Preparing voice input` : null);
   const primaryActionEnvironmentUnavailable =
     environmentUnavailable !== null ||
     (!activePendingProgress && (noProviderAvailable || projectSelectionRequired));
   const dictationShortcutLabel = useDictationShortcut({
     keybindings,
-    speech: speechInput,
+    speech: microphone,
     disabled: dictationDisabled,
     terminalOpen,
     modelPickerOpen: isComposerModelPickerOpen,
@@ -2541,7 +2560,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       submitComposerStable(undefined, mode, intent, options);
   }, [submitComposerStable]);
   useDictationSubmissionShortcut({
-    enabled: voiceInputActive && !speechInput.preparing,
+    enabled: voiceInputActive && !microphone.preparing,
     formRef: composerFormRef,
     onKeyDown: (event) => {
       const intent = composerSubmissionIntentForKey({
@@ -3084,6 +3103,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       if (!inserted && sameDraft) focusComposer();
     });
   };
+
+  const addComposerAttachmentsStable = useStableCallback(addComposerAttachments);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the committed attachment intake to an asynchronous voice note recording
+  useLayoutEffect(() => {
+    attachVoiceNoteRef.current = (file) => addComposerAttachmentsStable([file]);
+  }, [addComposerAttachmentsStable]);
 
   const onComposerCommandKeyStable = useStableCallback(onComposerCommandKey);
   const isPathQueryActiveStable = useStableCallback(
@@ -4303,14 +4328,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               </div>
             ) : null}
 
-            {isComposerCollapsedMobile && speechInput.state.phase === "idle" ? null : (
+            {isComposerCollapsedMobile && microphone.state.phase === "idle" ? null : (
               <div
                 data-chat-composer-footer="true"
                 className={cn(
                   "flex min-w-0 flex-nowrap items-center overflow-visible px-2 pb-2",
                   pendingUserInputs.length > 0 && "pt-2",
                   showMobilePendingAnswerActions &&
-                    speechInput.state.phase === "idle" &&
+                    microphone.state.phase === "idle" &&
                     "hidden sm:flex",
                 )}
               >
@@ -4381,26 +4406,30 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     keepFullHistory={props.keepFullHistory}
                     onToggleKeepFullHistory={props.onToggleKeepFullHistory}
                   >
-                    {speechInput.available ? (
+                    {microphone.available ? (
                       <>
                         <ComposerSpeechRecordingPill
-                          state={speechInput.state}
+                          state={microphone.state}
                           progress={null}
                           finishShortcutLabel={dictationShortcutLabel}
                           cancelShortcutLabel="Esc"
-                          level={speechInput.level}
-                          recordingStartedAt={speechInput.recordingStartedAt}
+                          level={microphone.level}
+                          recordingStartedAt={microphone.recordingStartedAt}
+                          {...(voiceNoteMode
+                            ? { recordingLimitSeconds: voiceNote.recordingLimitSeconds }
+                            : {})}
                           disabled={dictationDisabled}
-                          onStart={() => void speechInput.start()}
-                          onStop={() => void speechInput.stop()}
-                          onCancel={() => speechInput.cancel()}
+                          onStart={() => void microphone.start()}
+                          onStop={() => void microphone.stop()}
+                          onCancel={() => microphone.cancel()}
                           onSkipPostProcessing={() => speechInput.skipPostProcessing()}
                         />
                         <ComposerSpeechButton
-                          state={speechInput.state}
+                          state={microphone.state}
                           shortcutLabel={dictationShortcutLabel}
                           disabled={dictationDisabled}
-                          onStart={() => void speechInput.start()}
+                          voiceNote={voiceNoteMode}
+                          onStart={() => void microphone.start()}
                         />
                       </>
                     ) : null}

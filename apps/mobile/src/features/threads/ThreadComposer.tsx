@@ -45,6 +45,8 @@ import { themeColorWithAlpha } from "../../lib/mobileTheme";
 import { armAgentAwarenessLiveActivityForLocalWork } from "../agent-awareness/remoteRegistration";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import {
+  appendComposerDraftAttachments,
+  captureComposerDraftInsertion,
   getComposerDraftSnapshot,
   setComposerDraftText,
   composerContextImportsAtom,
@@ -52,6 +54,7 @@ import {
   useComposerDraft,
   useComposerDraftResetGeneration,
 } from "../../state/use-composer-drafts";
+import { mobilePreferencesAtom } from "../../state/preferences";
 import { keptQueuedEditAttachments, type QueuedRunEdit } from "../../state/queued-run-edit";
 import type { ComposerDocumentAttachment } from "../../lib/composerContext";
 import { useProject, useProjects, useVisibleThreadShells } from "../../state/entities";
@@ -87,6 +90,7 @@ import { formatTokens } from "@t3tools/shared/usageFormat";
 import { ComposerModelControl } from "../../components/ComposerModelControl";
 import {
   composerStripAttachments,
+  removePersistedComposerAttachmentFile,
   type DraftComposerFileAttachment,
 } from "../../lib/composerImages";
 import { composerAttachmentUploadKey } from "../../lib/composerAttachmentUploadQueue";
@@ -125,6 +129,7 @@ import {
   useDictationAccessibilityFocus,
 } from "../voice-input/ComposerDictationControl";
 import { useVoiceInputController } from "../voice-input/useVoiceInputController";
+import { createMobileVoiceNoteAttachment } from "../voice-input/voiceNoteAttachment";
 import { resolveVoiceComposerPresentation } from "../voice-input/voiceInputPresentation";
 import type { ExistingThreadSettingsRouteParams } from "./ThreadSettingsSheet";
 import { perfProbe } from "../development/perf-probe-hooks";
@@ -463,6 +468,45 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     ...(props.onFreshSession === undefined ? {} : { onFreshSession: props.onFreshSession }),
     offersSideChat: props.offersSideChat === true,
   });
+  const mobilePreferencesResult = useAtomValue(mobilePreferencesAtom);
+  const mobilePreferences = AsyncResult.isSuccess(mobilePreferencesResult)
+    ? mobilePreferencesResult.value
+    : null;
+  const voiceNoteMode = mobilePreferences?.voiceInputMode === "audio";
+  const voiceNoteTrimPauses = mobilePreferences?.voiceNoteTrimPauses ?? true;
+  const voiceNoteSpeed = Number(mobilePreferences?.voiceNoteSpeed ?? "1.25");
+  const maxVoiceNoteBytes =
+    props.serverConfig?.environment.capabilities.fileAttachments?.maxUploadBytes;
+  const attachVoiceNote =
+    voiceNoteMode && maxVoiceNoteBytes !== undefined
+      ? async (uri: string, options: { readonly signal: AbortSignal }) => {
+          const insertion = captureComposerDraftInsertion(composerDraftKey);
+          const attachment = await createMobileVoiceNoteAttachment({
+            uri,
+            maxBytes: clampFileAttachmentUploadBytes(maxVoiceNoteBytes),
+            trimPauses: voiceNoteTrimPauses,
+            speed: voiceNoteSpeed,
+            signal: options.signal,
+          });
+          if (options.signal.aborted) {
+            await removePersistedComposerAttachmentFile(attachment.fileUri);
+            return;
+          }
+          const rejected = appendComposerDraftAttachments(composerDraftKey, [attachment], {
+            appendReference: true,
+            skipImageReferencesWithoutText: true,
+            insertion,
+          });
+          if (rejected > 0) {
+            await removePersistedComposerAttachmentFile(attachment.fileUri);
+            throw new Error(
+              messages(
+                msg`You can attach up to ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }} attachments per message.`,
+              ),
+            );
+          }
+        }
+      : undefined;
   const voiceInput = useVoiceInputController({
     ownerKey: composerDraftKey,
     label: props.selectedThread.title || gt`Untitled thread`,
@@ -471,6 +515,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     hidden: props.hidden,
     onChangeDraftMessage: (text) => setComposerDraftText(composerDraftKey, text),
     onChangeSelection: composerMenu.onSelectionChange,
+    voiceNoteMode,
+    ...(attachVoiceNote ? { attachAudio: attachVoiceNote } : {}),
   });
   const isSubmissionLocked =
     props.interactionLocked === true || queuedEdit?.saving === true || voiceInput.blocksSubmission;
@@ -478,6 +524,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     voiceInput.state,
     voiceInput.elapsedSeconds,
     messages,
+    { voiceNote: voiceInput.isAudioNote },
   );
   const isVoiceInputPresented = voicePresentation.statusKind === "active";
   const isExpanded = isFocused || settingsSheetPresentation.keepsComposerExpanded;
@@ -1077,6 +1124,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   state={voiceInput.state}
                   isAvailable={voiceInput.isAvailable}
                   disabled={isSubmissionLocked}
+                  voiceNote={voiceInput.isAudioNote}
                   onStart={voiceInput.start}
                   onCancel={voiceInput.cancel}
                 />

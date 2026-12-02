@@ -7,12 +7,18 @@ import {
 import { Schema } from "effect";
 
 import {
+  accelerateSpeech,
   chooseSetupSpeechModel,
   recommendSpeechModels,
   decodeSpeechPcmRequest,
   encodeSpeechPcmRequest,
+  encodeSpeechWav,
+  pcmInt16BytesToFloat32,
+  processVoiceNotePcm,
   resolveSpeechVocabulary,
+  shortenSpeechPauses,
   speechModelDownloadPercent,
+  voiceNoteFileName,
 } from "./speech.ts";
 
 const isSpeechTranscriptionOptions = Schema.is(SpeechTranscriptionOptions);
@@ -365,5 +371,80 @@ describe("recommendSpeechModels", () => {
         "accelerated",
       ),
     ]).toEqual([["zero", "recommended"]]);
+  });
+});
+
+describe("speech WAV encoding", () => {
+  it("writes a 16 kHz mono 16-bit header and clamps samples outside the range", () => {
+    const wav = new DataView(encodeSpeechWav(new Float32Array([0, 1, -1, 2, -2])));
+    const text = (at: number) => new TextDecoder().decode(new Uint8Array(wav.buffer, at, 4));
+    expect(wav.byteLength).toBe(44 + 5 * 2);
+    expect([text(0), text(8), text(12), text(36)]).toEqual(["RIFF", "WAVE", "fmt ", "data"]);
+    expect(wav.getUint32(4, true)).toBe(wav.byteLength - 8);
+    expect(wav.getUint32(24, true)).toBe(16_000);
+    expect(wav.getUint32(40, true)).toBe(10);
+    const samples = [0, 1, 2, 3, 4].map((index) => wav.getInt16(44 + index * 2, true));
+    expect(samples).toEqual([0, 32767, -32768, 32767, -32768]);
+  });
+});
+
+describe("voice note audio processing", () => {
+  const tone = (seconds: number, frequency = 440) =>
+    Float32Array.from(
+      { length: Math.round(seconds * 16_000) },
+      (_, index) => 0.5 * Math.sin((2 * Math.PI * frequency * index) / 16_000),
+    );
+
+  it("trims leading, trailing, and interior silences while leaving short gaps intact", () => {
+    const leadSilence = new Float32Array(16_000);
+    const speech = tone(0.4);
+    const longPause = new Float32Array(1.6 * 16_000);
+    const trailSilence = new Float32Array(16_000);
+    const input = new Float32Array(
+      leadSilence.length + speech.length + longPause.length + speech.length + trailSilence.length,
+    );
+    let at = 0;
+    for (const part of [leadSilence, speech, longPause, speech, trailSilence]) {
+      input.set(part, at);
+      at += part.length;
+    }
+
+    const trimmed = shortenSpeechPauses(input);
+    // 0.3s lead pad + 0.4s speech + 0.4s interior pause + 0.4s speech + 0.3s trail pad = 1.8s
+    expect(trimmed.length).toBe(Math.round(1.8 * 16_000));
+    expect(shortenSpeechPauses(new Float32Array(16_000))).toHaveLength(16_000);
+  });
+
+  it("speeds up speech while preserving pitch", () => {
+    const input = tone(1.5, 440);
+    const fast = accelerateSpeech(input, 1.25);
+    expect(fast.length).toBeLessThan(Math.round(input.length * 0.85));
+    expect(fast.length).toBeGreaterThan(Math.round(input.length * 0.75));
+
+    let crossings = 0;
+    for (let i = 1; i < fast.length; i++) {
+      if (fast[i - 1]! <= 0 && fast[i]! > 0) crossings += 1;
+    }
+    const measuredHz = crossings / (fast.length / 16_000);
+    expect(measuredHz).toBeGreaterThan(420);
+    expect(measuredHz).toBeLessThan(460);
+    expect(accelerateSpeech(input, 1)).toBe(input);
+  });
+
+  it("applies default pause trim and speedup and converts unaligned int16 PCM bytes", () => {
+    const silence = new Float32Array(16_000);
+    const speech = tone(1.0);
+    const raw = new Float32Array(silence.length + speech.length + silence.length);
+    raw.set(speech, silence.length);
+    const processed = processVoiceNotePcm(raw);
+    expect(processed.length).toBeLessThan(Math.round(1.4 * 16_000));
+
+    const int16 = new Int16Array([0, 16_384, -32_768]);
+    const padded = new Uint8Array(int16.byteLength + 1);
+    padded.set(new Uint8Array(int16.buffer), 1);
+    expect([...pcmInt16BytesToFloat32(padded.subarray(1))]).toEqual([0, 0.5, -1]);
+    expect(voiceNoteFileName({ toISOString: () => "2026-12-02T12:34:56.000Z" })).toBe(
+      "voice-note-2026-12-02T12-34-56.wav",
+    );
   });
 });

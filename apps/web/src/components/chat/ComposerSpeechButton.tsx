@@ -125,11 +125,13 @@ export function ComposerSpeechButton(props: {
   disabled?: boolean;
   /** Compact matches the `xs` buttons beside text-field editors. */
   size?: "default" | "compact";
+  /** The recording is attached as audio instead of transcribed. */
+  voiceNote?: boolean;
   onStart(): void;
 }) {
   const gt = useGT();
   if (props.state.phase !== "idle") return null;
-  const label = gt`Start voice input`;
+  const label = props.voiceNote ? gt`Record voice note` : gt`Start voice input`;
 
   return (
     <ShortcutTooltip label={label} shortcut={props.shortcutLabel}>

@@ -36,11 +36,14 @@ import { LocalModelChoice } from "./VoiceModelSection";
 import { CloudVoiceChoice } from "./CloudVoiceSection";
 import type { VoiceGrant } from "../voice-input/voiceGrantStorage";
 import type { EnvironmentId } from "@t3tools/contracts";
+import type { VoiceInputMode, VoiceNoteSpeed } from "@t3tools/contracts/settings";
 import { ThreadSwipeable } from "../home/thread-swipe-actions";
 import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
+import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { SettingsDragHandle } from "./components/SettingsDragHandle";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
+import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import {
   deviceMicrophoneOrder,
   localVoiceTranscriberAtom,
@@ -239,10 +242,12 @@ export function SettingsVoiceRouteScreen() {
   const insets = useSafeAreaInsets();
   const preferencesResult = useAtomValue(mobilePreferencesAtom);
   const savePreferences = useAtomCommand(saveMobilePreferences);
+  const preferences = AsyncResult.isSuccess(preferencesResult) ? preferencesResult.value : null;
   const ready = AsyncResult.isSuccess(preferencesResult) && !preferencesResult.waiting;
-  const entries = deviceMicrophoneOrder(
-    AsyncResult.isSuccess(preferencesResult) ? preferencesResult.value.microphones : undefined,
-  );
+  const entries = deviceMicrophoneOrder(preferences?.microphones);
+  const voiceInputMode: VoiceInputMode = preferences?.voiceInputMode ?? "transcribe";
+  const voiceNoteTrimPauses = preferences?.voiceNoteTrimPauses ?? true;
+  const voiceNoteSpeed: VoiceNoteSpeed = preferences?.voiceNoteSpeed ?? "1.25";
   const { permission, request: requestPermission } = useMicrophonePermission();
   const [drag, setDrag] = useState<{ readonly key: string; readonly translation: number } | null>(
     null,
@@ -293,6 +298,52 @@ export function SettingsVoiceRouteScreen() {
         contentContainerClassName="gap-3 px-5 pt-4"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
+        <SettingsSection title={gt`Microphone sends`}>
+          <ListChoiceRow
+            label={gt({ context: "voice input mode: transcribe speech into the draft" })`Text`}
+            description={gt`Transcribe speech into the message.`}
+            selected={voiceInputMode === "transcribe"}
+            onPress={() => void savePreferences({ voiceInputMode: "transcribe" })}
+          />
+          <ListChoiceRow
+            label={gt({
+              context: "voice input mode: attach the recording as an audio file",
+            })`Audio`}
+            description={gt`Attach the recording as a WAV file. Models that accept audio hear it; others get its path.`}
+            separated
+            selected={voiceInputMode === "audio"}
+            onPress={() => void savePreferences({ voiceInputMode: "audio" })}
+          />
+        </SettingsSection>
+        {voiceInputMode === "audio" ? (
+          <SettingsSection title={gt`Voice notes`}>
+            <SettingsSwitchRow
+              label={gt`Trim pauses`}
+              subtitle={gt`Shorten long silences before attaching.`}
+              value={voiceNoteTrimPauses}
+              onValueChange={(value) => void savePreferences({ voiceNoteTrimPauses: value })}
+            />
+            <View className="gap-2 border-t border-border-subtle px-4 py-3">
+              <View className="gap-0.5">
+                <Text className="text-base font-medium text-foreground">{gt`Audio speed`}</Text>
+                <Text className="text-xs text-foreground-muted">
+                  {gt`Speed up voice notes without changing pitch to use fewer tokens.`}
+                </Text>
+              </View>
+              <SegmentedControl
+                size="compact"
+                variant="card"
+                options={[
+                  { value: "1", label: "1×" },
+                  { value: "1.25", label: "1.25×" },
+                  { value: "1.5", label: "1.5×" },
+                ]}
+                selected={voiceNoteSpeed}
+                onSelect={(value) => void savePreferences({ voiceNoteSpeed: value })}
+              />
+            </View>
+          </SettingsSection>
+        ) : null}
         <SettingsSection title={gt`Transcribe on`}>
           <ListChoiceRow
             label={gt`This device`}

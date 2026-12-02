@@ -29,6 +29,8 @@ import {
   type SpeechBenchmarkTier,
   type SpeechCustomWords,
   type SpeechModelUnloadTimeout,
+  type VoiceInputMode,
+  type VoiceNoteSpeed,
   type VoiceShortcutMode,
 } from "@t3tools/contracts";
 import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
@@ -184,6 +186,23 @@ const SHORTCUT_MODES: Record<VoiceShortcutMode, { label: string | Msg; hint: str
     label: msg({ context: "dictation shortcut mode: tap to start and stop" })`Toggle`,
     hint: msg("Tap to start, tap to stop"),
   },
+};
+const INPUT_MODES: Record<VoiceInputMode, { label: string | Msg; hint: string }> = {
+  transcribe: {
+    label: msg({ context: "voice input mode: transcribe speech into the draft" })`Text`,
+    hint: msg("Transcribe speech into the message"),
+  },
+  audio: {
+    label: msg({ context: "voice input mode: attach the recording as an audio file" })`Audio`,
+    hint: msg(
+      "Attach the recording as a WAV file. Models that accept audio hear it; others get its path",
+    ),
+  },
+};
+const VOICE_NOTE_SPEEDS: Record<VoiceNoteSpeed, string> = {
+  "1": "1×",
+  "1.25": "1.25×",
+  "1.5": "1.5×",
 };
 const UNLOAD_LABELS: Record<SpeechModelUnloadTimeout, string | Msg> = {
   never: msg({ context: "unload the speech model" })`Never`,
@@ -1489,6 +1508,73 @@ export function VoiceSettingsPanel() {
           microphoneId={selectedMicrophone}
           onMicrophoneAccess={() => void refreshMicrophones()}
         />
+        <SettingsRow
+          {...setting("voice-input-mode")}
+          title={gt`Microphone sends`}
+          description={`${messages(INPUT_MODES[settings.voiceInputMode].hint)}.`}
+          control={
+            <Select
+              value={settings.voiceInputMode}
+              onValueChange={(value) => {
+                if (value) void updateClientSettings({ voiceInputMode: value as VoiceInputMode });
+              }}
+            >
+              <SelectTrigger size="sm" aria-label={gt`Microphone sends`}>
+                <SelectValue>{messages(INPUT_MODES[settings.voiceInputMode].label)}</SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
+                {(Object.keys(INPUT_MODES) as VoiceInputMode[]).map((mode) => (
+                  <SelectItem key={mode} value={mode}>
+                    {messages(INPUT_MODES[mode].label)}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+          }
+        />
+        {settings.voiceInputMode === "audio" ? (
+          <>
+            <SettingsRow
+              {...setting("voice-note-trim-pauses")}
+              title={gt`Trim pauses`}
+              description={gt`Shorten long silences before attaching.`}
+              control={
+                <Switch
+                  aria-label={gt`Trim pauses`}
+                  checked={settings.voiceNoteTrimPauses}
+                  onCheckedChange={(checked) =>
+                    void updateClientSettings({ voiceNoteTrimPauses: checked })
+                  }
+                />
+              }
+            />
+            <SettingsRow
+              {...setting("voice-note-speed")}
+              title={gt`Audio speed`}
+              description={gt`Speed up voice notes without changing pitch to use fewer tokens.`}
+              control={
+                <Select
+                  value={settings.voiceNoteSpeed}
+                  onValueChange={(value) => {
+                    if (value)
+                      void updateClientSettings({ voiceNoteSpeed: value as VoiceNoteSpeed });
+                  }}
+                >
+                  <SelectTrigger size="sm" aria-label={gt`Audio speed`}>
+                    <SelectValue>{VOICE_NOTE_SPEEDS[settings.voiceNoteSpeed]}</SelectValue>
+                  </SelectTrigger>
+                  <SelectPopup align="end" alignItemWithTrigger={false}>
+                    {(Object.keys(VOICE_NOTE_SPEEDS) as VoiceNoteSpeed[]).map((speed) => (
+                      <SelectItem key={speed} value={speed}>
+                        {VOICE_NOTE_SPEEDS[speed]}
+                      </SelectItem>
+                    ))}
+                  </SelectPopup>
+                </Select>
+              }
+            />
+          </>
+        ) : null}
         <SettingsRow
           {...setting("dictation-shortcut-mode")}
           title={gt`Dictation shortcut`}

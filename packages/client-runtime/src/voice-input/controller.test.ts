@@ -5,6 +5,7 @@ import {
   resolveTranscriptCommit,
   VoiceInputController,
   VOICE_RECORDING_LIMIT_SECONDS,
+  type VoiceAudioNoteHandler,
   type VoiceDraftSnapshot,
   type VoiceInputControllerDependencies,
   type VoiceRecorder,
@@ -913,5 +914,40 @@ describe("VoiceInputController", () => {
 
     expect(harness.recorder.record).not.toHaveBeenCalled();
     expect(harness.controller.currentState.error).toContain("background");
+  });
+
+  it("attaches the recording directly when an audio note handler is active without a transcriber", async () => {
+    const attachAudio = vi.fn<VoiceAudioNoteHandler>(async () => undefined);
+    const harness = createHarness({
+      getTranscriber: () => null,
+      getAudioNoteHandler: () => attachAudio,
+    });
+    await harness.controller.start();
+    expect(harness.controller.currentState.phase).toBe("recording");
+    await harness.controller.stop();
+
+    expect(attachAudio).toHaveBeenCalledOnce();
+    expect(attachAudio.mock.calls[0]![0]).toBe("file:///voice.m4a");
+    expect(harness.commits).toEqual([]);
+    expect(harness.deleted).toEqual(["file:///voice.m4a"]);
+    expect(harness.controller.currentState.phase).toBe("idle");
+  });
+
+  it("reports audio note attachment errors and still cleans up the recording", async () => {
+    const harness = createHarness({
+      getTranscriber: () => null,
+      getAudioNoteHandler: () => async () => {
+        throw new Error("Audio file is too large.");
+      },
+    });
+    await harness.controller.start();
+    await harness.controller.stop();
+
+    expect(harness.controller.currentState).toMatchObject({
+      phase: "error",
+      error: "Audio file is too large.",
+      errorCode: "finish-failed",
+    });
+    expect(harness.deleted).toEqual(["file:///voice.m4a"]);
   });
 });

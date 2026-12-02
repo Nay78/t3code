@@ -55,6 +55,26 @@ it("drops theme defaults from a client's settings patch", () => {
   ).toEqual({ newWorktreesStartFromOrigin: false });
 });
 
+it("transcribes voice input unless the device chose audio", () => {
+  const defaults = decodeClientSettings({});
+  expect(defaults.voiceInputMode).toBe("transcribe");
+  expect(defaults.voiceNoteTrimPauses).toBe(true);
+  expect(defaults.voiceNoteSpeed).toBe("1.25");
+  expect(
+    decodeClientSettingsPatch({
+      voiceInputMode: "audio",
+      voiceNoteTrimPauses: false,
+      voiceNoteSpeed: "1.5",
+    }),
+  ).toEqual({
+    voiceInputMode: "audio",
+    voiceNoteTrimPauses: false,
+    voiceNoteSpeed: "1.5",
+  });
+  expect(() => decodeClientSettingsPatch({ voiceInputMode: "video" })).toThrow();
+  expect(() => decodeClientSettingsPatch({ voiceNoteSpeed: "2" })).toThrow();
+});
+
 describe("storage cleanup settings", () => {
   it("keeps cleanup disabled for existing installations", () => {
     expect(decodeServerSettings({}).worktreeCleanup).toBeNull();

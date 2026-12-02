@@ -2,6 +2,7 @@ import {
   VOICE_RECORDING_LIMIT_SECONDS,
   VoiceInputController,
   voiceInputBlocksSubmission,
+  type VoiceAudioNoteHandler,
   type VoiceDraftSnapshot,
   type VoiceInputControllerDependencies,
   type VoiceInputPhase,
@@ -20,12 +21,14 @@ export type VoiceInputTarget = {
   readonly label?: string;
   readonly readDraft: () => VoiceDraftSnapshot | null;
   readonly commitDraft: VoiceInputControllerDependencies["commitDraft"];
+  readonly attachAudio?: VoiceAudioNoteHandler;
 };
 
 export type VoiceInputSnapshot = {
   readonly state: VoiceInputState;
   readonly ownerKey: string | null;
   readonly label: string | null;
+  readonly isAudioNote: boolean;
   readonly elapsedSeconds: number;
   readonly focusedOwners: ReadonlySet<string>;
 };
@@ -76,6 +79,7 @@ export class VoiceInputSession {
     state: IDLE_STATE,
     ownerKey: null,
     label: null,
+    isAudioNote: false,
     elapsedSeconds: 0,
     focusedOwners: new Set(),
   };
@@ -89,6 +93,7 @@ export class VoiceInputSession {
     this.controller = new VoiceInputController({
       resolve: m,
       ...dependencies,
+      getAudioNoteHandler: () => this.target?.attachAudio ?? null,
       onStateChange: (state) => this.handleStateChange(state),
       // The target's selection is fixed at start, so a draft changed since refuses the transcript.
       readDraft: () => {
@@ -105,6 +110,10 @@ export class VoiceInputSession {
 
   get label(): string | null {
     return this.target?.label ?? null;
+  }
+
+  get hasAudioNoteTarget(): boolean {
+    return this.target?.attachAudio !== undefined;
   }
 
   readonly subscribe = (listener: () => void): (() => void) => {
@@ -158,6 +167,7 @@ export class VoiceInputSession {
       state,
       ownerKey: this.ownerKey,
       label: this.label,
+      isAudioNote: this.hasAudioNoteTarget,
       elapsedSeconds,
     });
     if (state.phase === "recording" && previousPhase !== "recording") {

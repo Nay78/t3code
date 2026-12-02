@@ -394,6 +394,12 @@ export type ModelPreferences = {
 
 export const VoiceShortcutMode = Schema.Literals(["auto", "hold", "toggle"]);
 export type VoiceShortcutMode = typeof VoiceShortcutMode.Type;
+/** What the chat composer microphone does: transcribe speech, or attach the recording as audio. */
+export const VoiceInputMode = Schema.Literals(["transcribe", "audio"]);
+export type VoiceInputMode = typeof VoiceInputMode.Type;
+/** Playback speed multiplier applied to recorded voice notes (pitch preserved) to save tokens. */
+export const VoiceNoteSpeed = Schema.Literals(["1", "1.25", "1.5"]);
+export type VoiceNoteSpeed = typeof VoiceNoteSpeed.Type;
 
 export const VoiceMicrophoneEntry = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("default") }),
@@ -604,6 +610,9 @@ export const ClientSettingsSchema = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
   voiceShortcutMode: VoiceShortcutMode.pipe(Schema.withDecodingDefault(Effect.succeed("auto"))),
+  voiceInputMode: VoiceInputMode.pipe(Schema.withDecodingDefault(Effect.succeed("transcribe"))),
+  voiceNoteTrimPauses: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  voiceNoteSpeed: VoiceNoteSpeed.pipe(Schema.withDecodingDefault(Effect.succeed("1.25"))),
   speechLanguage: SpeechLanguage.pipe(Schema.withDecodingDefault(Effect.succeed("auto"))),
   speechTranslateToEnglish: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   speechCustomWords: SpeechCustomWords.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
@@ -2241,6 +2250,9 @@ export const ClientSettingsPatch = Schema.Struct({
   voiceMicrophone: Schema.optionalKey(Schema.String),
   voiceMicrophones: Schema.optionalKey(Schema.Array(VoiceMicrophoneEntry)),
   voiceShortcutMode: Schema.optionalKey(VoiceShortcutMode),
+  voiceInputMode: Schema.optionalKey(VoiceInputMode),
+  voiceNoteTrimPauses: Schema.optionalKey(Schema.Boolean),
+  voiceNoteSpeed: Schema.optionalKey(VoiceNoteSpeed),
   speechLanguage: Schema.optionalKey(SpeechLanguage),
   speechTranslateToEnglish: Schema.optionalKey(Schema.Boolean),
   speechCustomWords: Schema.optionalKey(SpeechCustomWords),

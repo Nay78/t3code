@@ -90,9 +90,16 @@ export interface VoiceRecorder {
   stop(): Promise<void>;
 }
 
+export type VoiceAudioNoteHandler = (
+  uri: string,
+  options: { readonly signal: AbortSignal; readonly draft: VoiceDraftSnapshot },
+) => Promise<void>;
+
 export type VoiceInputControllerDependencies = {
   readonly recorder: VoiceRecorder;
   readonly getTranscriber: () => VoiceTranscriber | null;
+  /** When non-null, attaches the finished recording as audio instead of transcribing it. */
+  readonly getAudioNoteHandler?: () => VoiceAudioNoteHandler | null;
   readonly requestPermission: () => Promise<{
     readonly granted: boolean;
     readonly canAskAgain: boolean;
@@ -303,6 +310,7 @@ export class VoiceInputController {
   private operationToken = 0;
   private sessionToken: VoiceInputSession | null = null;
   private transcription: PreparedVoiceTranscription | null = null;
+  private audioNoteHandler: VoiceAudioNoteHandler | null = null;
   private liveTranscription: Promise<{ text: string | null } | { error: unknown }> | null = null;
   private transcriptionAbortController: AbortController | null = null;
   private postProcessingAbortController: AbortController | null = null;
@@ -383,8 +391,9 @@ export class VoiceInputController {
         await this.finishRecording(true, this.recordingUri);
         return;
       }
-      const transcriber = this.dependencies.getTranscriber();
-      if (!transcriber) {
+      const audioNoteHandler = this.dependencies.getAudioNoteHandler?.() ?? null;
+      const transcriber = audioNoteHandler ? null : this.dependencies.getTranscriber();
+      if (!audioNoteHandler && !transcriber) {
         this.setError(this.text(msg("Voice transcription is not available.")), null, "unavailable");
         return;
       }
@@ -400,16 +409,20 @@ export class VoiceInputController {
         return;
       }
 
-      try {
-        this.transcription = await runTranscriptionOperation(() =>
-          transcriber.prepare({ signal: abortController.signal }),
-        );
-      } catch (error) {
-        if (this.isCurrent(operationToken))
-          this.setFailure(preparationFailure(error, this.resolve), "retry");
-        return;
+      if (audioNoteHandler) {
+        this.audioNoteHandler = audioNoteHandler;
+      } else if (transcriber) {
+        try {
+          this.transcription = await runTranscriptionOperation(() =>
+            transcriber.prepare({ signal: abortController.signal }),
+          );
+        } catch (error) {
+          if (this.isCurrent(operationToken))
+            this.setFailure(preparationFailure(error, this.resolve), "retry");
+          return;
+        }
+        if (!this.isCurrent(operationToken)) return;
       }
-      if (!this.isCurrent(operationToken)) return;
 
       await this.dependencies.configureRecording();
       this.recordingConfigured = true;
@@ -429,7 +442,7 @@ export class VoiceInputController {
         return;
       }
       this.capturedDraft = capturedDraft;
-      if (this.transcription.start && this.recordingUri) {
+      if (this.transcription?.start && this.recordingUri) {
         const start = this.transcription.start;
         const uri = this.recordingUri;
         this.liveTranscription = runTranscriptionOperation(() =>
@@ -583,6 +596,38 @@ export class VoiceInputController {
       this.recordingUri = completedUri ?? this.dependencies.recorder.uri ?? this.recordingUri;
       this.rememberRecordingUri(this.recordingUri);
       if (!this.isCurrent(operationToken)) return;
+      if (this.audioNoteHandler) {
+        const audioHandler = this.audioNoteHandler;
+        const recordingUri = this.recordingUri;
+        if (!recordingUri || !this.transcriptionAbortController || !this.capturedDraft) {
+          this.setError(
+            this.text(msg("Could not finish voice recording.")),
+            "retry",
+            "finish-failed",
+          );
+          return;
+        }
+        try {
+          await audioHandler(recordingUri, {
+            signal: this.transcriptionAbortController.signal,
+            draft: this.capturedDraft,
+          });
+        } catch (error) {
+          if (this.isCurrent(operationToken)) {
+            this.setError(
+              error instanceof Error && error.message.trim()
+                ? error.message
+                : this.text(msg("Could not attach voice note.")),
+              "retry",
+              "finish-failed",
+            );
+          }
+          return;
+        }
+        if (!this.isCurrent(operationToken)) return;
+        this.setState(IDLE_STATE);
+        return;
+      }
       const transcription = this.transcription;
       const recordingUri = this.recordingUri;
       if (
@@ -740,6 +785,7 @@ export class VoiceInputController {
     this.sessionToken = null;
     this.capturedDraft = null;
     this.transcription = null;
+    this.audioNoteHandler = null;
     this.transcriptionAbortController = null;
     this.postProcessingAbortController = null;
     this.skipPostProcessingRequested = false;

@@ -29,6 +29,10 @@ In **Settings → Voice → Transcription**, filter by language, download a mode
 - **Silence filtering & filler removal**: Skip silence (on by default) and strip hesitation words.
 - **Transcript cleanup** (off by default): Sends the finished transcript and surrounding draft text (never audio) to your [text generation model](./text-generation.md) (or a dedicated **Cleanup model**) to fix punctuation, numbers, and spoken self-corrections (optionally using a custom **Correction cue** like "scratch that"). Press **Skip** during cleanup to insert raw text.
 
+## Send voice notes
+
+Set **Settings → Voice → Microphone sends** to **Audio** to attach recordings instead of transcribing them on web, desktop, and mobile. Models that accept audio (such as Gemini through Antigravity) hear the recording directly; other providers receive its file path. By default, voice notes shorten long silences (**Trim pauses**) and speed up **1.25×** without changing pitch (**Audio speed**: `1×`, `1.25×`, or `1.5×`) to save tokens.
+
 ## Microphones and testing
 
 - **Microphone priority**: Rank built-in, wired, Bluetooth, and CarPlay (iOS) devices in **Settings → Voice**—T3 Code uses the first connected device in the list.

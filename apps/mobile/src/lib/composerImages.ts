@@ -275,6 +275,33 @@ export async function removePersistedComposerAttachmentFile(uri: string): Promis
   }
 }
 
+export async function createComposerBytesAttachment(input: {
+  readonly bytes: Uint8Array;
+  readonly name: string;
+  readonly mimeType: string;
+  readonly maxBytes: number;
+}): Promise<DraftComposerFileAttachment> {
+  if (input.bytes.byteLength <= 0) {
+    throw new Error(m(msg`'${{ name: input.name }}' is empty or could not be read.`));
+  }
+  if (input.bytes.byteLength > input.maxBytes) {
+    throw new Error(fileAttachmentTooLargeMessage(input.name, input.maxBytes, m));
+  }
+  const { Directory, File, Paths } = await import("expo-file-system");
+  const directory = new Directory(Paths.document, COMPOSER_ATTACHMENT_DIRECTORY);
+  directory.create({ idempotent: true, intermediates: true });
+  const file = new File(directory, `${uuidv4()}-${input.name}`);
+  await writeFileAtomically(file, input.bytes);
+  return {
+    id: uuidv4(),
+    type: "file",
+    name: input.name,
+    mimeType: input.mimeType,
+    sizeBytes: input.bytes.byteLength,
+    fileUri: file.uri,
+  };
+}
+
 export async function createComposerFileAttachment(input: {
   readonly uri: string;
   readonly name: string;

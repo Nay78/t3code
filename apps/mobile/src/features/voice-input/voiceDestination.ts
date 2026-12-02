@@ -92,6 +92,8 @@ const native = requireOptionalNativeModule<{
   decodeRecording?: (uri: string) => Promise<Uint8Array>;
 }>("T3VoiceTranscription");
 export const hasEnvironmentVoiceCapture = typeof native?.decodeRecording === "function";
+export const decodeVoiceRecording: ((uri: string) => Promise<Uint8Array>) | null =
+  typeof native?.decodeRecording === "function" ? (uri) => native.decodeRecording!(uri) : null;
 
 const voiceConnections = (capability: "voiceTranscription" | "cloudVoiceTranscription") =>
   Atom.family((id: EnvironmentId) =>

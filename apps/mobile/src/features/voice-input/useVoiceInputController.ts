@@ -2,6 +2,7 @@ import { useFocusEffect } from "@react-navigation/native";
 import { useCallback, useEffect, useRef } from "react";
 import {
   voiceInputBlocksSubmission,
+  type VoiceAudioNoteHandler,
   type VoiceInputState,
 } from "@t3tools/client-runtime/voice-input";
 
@@ -20,6 +21,8 @@ export function useVoiceInputController(input: {
   readonly hidden?: boolean;
   readonly onChangeDraftMessage: (value: string) => void;
   readonly onChangeSelection: (selection: ComposerEditorSelection) => void;
+  readonly voiceNoteMode?: boolean;
+  readonly attachAudio?: VoiceAudioNoteHandler;
 }) {
   const global = useGlobalVoiceInput();
   const { session } = global;
@@ -60,12 +63,16 @@ export function useVoiceInputController(input: {
         captured.selection,
       ),
       label: captured.label,
+      ...(captured.attachAudio ? { attachAudio: captured.attachAudio } : {}),
     });
   }, [session]);
   const state = global.ownerKey === input.ownerKey ? global.state : IDLE_STATE;
   const isBusy = voiceInputBlocksSubmission(state);
+  const voiceNote = input.voiceNoteMode === true;
+  const canRecord = voiceNote ? input.attachAudio !== undefined : global.isAvailable;
   return {
-    isAvailable: global.isAvailable && (!global.isBusy || global.ownerKey === input.ownerKey),
+    isAvailable: canRecord && (!global.isBusy || global.ownerKey === input.ownerKey),
+    isAudioNote: voiceNote,
     state,
     audioLevels: global.audioLevels,
     elapsedSeconds: global.elapsedSeconds,

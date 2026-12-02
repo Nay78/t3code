@@ -635,6 +635,24 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("mic input audio device order priority preferred")],
   },
   {
+    id: "voice-input-mode",
+    title: msg("Microphone sends"),
+    to: "/settings/voice",
+    searchTerms: [msg("speech voice audio recording voice note attach wav transcribe text")],
+  },
+  {
+    id: "voice-note-trim-pauses",
+    title: msg("Trim pauses"),
+    to: "/settings/voice",
+    searchTerms: [msg("voice note audio silence pause cut shorten tokens")],
+  },
+  {
+    id: "voice-note-speed",
+    title: msg("Audio speed"),
+    to: "/settings/voice",
+    searchTerms: [msg("voice note audio speed tempo faster tokens 1.25x")],
+  },
+  {
     id: "dictation-shortcut-mode",
     title: msg("Dictation shortcut"),
     to: "/settings/voice",

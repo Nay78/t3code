@@ -538,6 +538,7 @@ export function ComposerDictationStartAction({
   readonly state: VoiceInputState;
   readonly isAvailable: boolean;
   readonly disabled?: boolean;
+  readonly voiceNote?: boolean;
   readonly onStart: () => void;
   readonly onCancel: () => void;
 }) {
@@ -548,7 +549,13 @@ export function ComposerDictationStartAction({
     <VoiceActionButton
       ref={ref}
       size={props.size}
-      accessibilityLabel={openSettings ? gt`Open microphone settings` : gt`Start dictation`}
+      accessibilityLabel={
+        openSettings
+          ? gt`Open microphone settings`
+          : props.voiceNote
+            ? gt`Record voice note`
+            : gt`Start dictation`
+      }
       disabled={props.disabled}
       icon="mic"
       onPress={

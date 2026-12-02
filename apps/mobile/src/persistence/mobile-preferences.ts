@@ -22,7 +22,7 @@ import {
   PullRequestMergeMethod,
   type SidebarProjectGroupingMode,
 } from "@t3tools/contracts";
-import { ToolCallVisibility } from "@t3tools/contracts/settings";
+import { ToolCallVisibility, VoiceInputMode, VoiceNoteSpeed } from "@t3tools/contracts/settings";
 import type { AndroidNavigationStyle } from "../lib/androidNavigationStyle";
 import type { MobileFontId, MobileMonoFontId } from "../lib/fontFamilies";
 import type { ComposerEnterBehavior } from "../lib/composerEnterBehavior";
@@ -179,6 +179,9 @@ export interface Preferences {
   /** The client `language` setting: a locale code or "system". Unset means English. */
   readonly language?: string;
   readonly microphones?: ReadonlyArray<MicrophoneEntry>;
+  readonly voiceInputMode?: VoiceInputMode;
+  readonly voiceNoteTrimPauses?: boolean;
+  readonly voiceNoteSpeed?: VoiceNoteSpeed;
   readonly projectGroupingEnabled?: boolean;
   readonly projectGroupingMode?: SidebarProjectGroupingMode;
   readonly toolCallVisibility?: ToolCallVisibility;
@@ -244,6 +247,8 @@ export class MobilePreferencesStore extends Context.Service<
 
 const isToolCallVisibility = Schema.is(ToolCallVisibility);
 const isPullRequestMergeMethod = Schema.is(PullRequestMergeMethod);
+const isVoiceInputMode = Schema.is(VoiceInputMode);
+const isVoiceNoteSpeed = Schema.is(VoiceNoteSpeed);
 
 function sanitizePreferences(parsed: Preferences): Preferences {
   const preferences: {
@@ -279,6 +284,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     followUpBehavior?: FollowUpBehavior;
     language?: string;
     microphones?: ReadonlyArray<MicrophoneEntry>;
+    voiceInputMode?: VoiceInputMode;
+    voiceNoteTrimPauses?: boolean;
+    voiceNoteSpeed?: VoiceNoteSpeed;
     projectGroupingEnabled?: boolean;
     projectGroupingMode?: SidebarProjectGroupingMode;
     toolCallVisibility?: ToolCallVisibility;
@@ -428,6 +436,15 @@ function sanitizePreferences(parsed: Preferences): Preferences {
         ? [{ kind: entry.kind, uid: entry.uid, name: entry.name }]
         : [];
     });
+  }
+  if (isVoiceInputMode(parsed.voiceInputMode)) {
+    preferences.voiceInputMode = parsed.voiceInputMode;
+  }
+  if (typeof parsed.voiceNoteTrimPauses === "boolean") {
+    preferences.voiceNoteTrimPauses = parsed.voiceNoteTrimPauses;
+  }
+  if (isVoiceNoteSpeed(parsed.voiceNoteSpeed)) {
+    preferences.voiceNoteSpeed = parsed.voiceNoteSpeed;
   }
   if (typeof parsed.projectGroupingEnabled === "boolean") {
     preferences.projectGroupingEnabled = parsed.projectGroupingEnabled;
